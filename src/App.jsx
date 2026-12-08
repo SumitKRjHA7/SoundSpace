@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import Integrations from "./components/Integrations.jsx";
 import { motion, AnimatePresence } from "framer-motion";
 import AddMusicModal from "./components/AddMusicModal.jsx";
+import SpotifyPlayer from "./components/SpotifyPlayer.jsx";
 import {
   ArrowUpRight,
   AudioLines,
@@ -77,6 +78,7 @@ function App() {
 
   const [active, setActive] = useState("Library");
   const [current, setCurrent] = useState(null);
+  const [spotifyTrack, setSpotifyTrack] = useState(null);
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -98,6 +100,10 @@ function App() {
   const [playlistName, setPlaylistName] = useState("");
 
   const audioRef = useRef(null);
+  const spotifyControllerRef = useRef(null);
+  const selectedRef = useRef(null);
+  const [spotifyReady, setSpotifyReady] = useState(false);
+  const [playSession, setPlaySession] = useState(0);
   const [busy, setBusy] = useState(false);
   const [loadingLibrary, setLoadingLibrary] = useState(true);
   const [playlistTrack, setPlaylistTrack] = useState(null);
@@ -191,48 +197,65 @@ function App() {
   const artists = [...new Set(tracks.map((track) => track.artist))];
 
   const playTrack = async (track) => {
+    if (!track) return;
+    selectedRef.current = track;
+    audioRef.current?.pause();
+    spotifyControllerRef.current?.pause();
+    spotifyControllerRef.current = null;
+    setSpotifyReady(false);
     setCurrent(track);
     setCurrentTime(0);
     setDuration(0);
-
-    audioRef.current?.pause();
+    setPlaying(false);
+    if (track.source === "Spotify") {
+      setPlaySession(n => n + 1);
+      setSpotifyTrack(track);
+      return;
+    }
+    setSpotifyTrack(null);
     if (track.source === "Local" && track.audioUrl && audioRef.current) {
       try {
         audioRef.current.src = track.audioUrl;
+        audioRef.current.volume = volume;
         await audioRef.current.play();
-      } catch (e) {
-        notify("Could not play this audio file");
-        setPlaying(false);
+      } catch (error) {
+        if (selectedRef.current === track) {
+          notify("Could not play this audio file");
+          setPlaying(false);
+        }
       }
-    } else {
+      return;
+    }
+    notify("External playback integration is pending");
+  };
+
+  const closeSpotifyPlayer = () => {
+    spotifyControllerRef.current?.pause();
+    spotifyControllerRef.current = null;
+    setSpotifyReady(false);
+    setSpotifyTrack(null);
+    if (selectedRef.current?.source === "Spotify") {
+      selectedRef.current = null;
+      setCurrent(null);
       setPlaying(false);
-      notify("External playback integration is pending");
+      setCurrentTime(0);
+      setDuration(0);
     }
   };
 
   const togglePlayback = async () => {
     if (!current) return;
-
-    if (current.source !== "Local") {
-      if (current.url) {
-        window.open(current.url, "_blank", "noopener,noreferrer");
-      }
-      return;
-    }
-
-    if (!audioRef.current) return;
-
     try {
-      if (playing) {
-        audioRef.current.pause();
-        setPlaying(false);
-      } else {
-        await audioRef.current.play();
-        setPlaying(true);
+      if (current.source === "Spotify") {
+        if (spotifyReady) spotifyControllerRef.current?.togglePlay();
+        return;
       }
+      if (current.source !== "Local" || !audioRef.current) return;
+      if (audioRef.current.paused) await audioRef.current.play();
+      else audioRef.current.pause();
     } catch (error) {
       console.error("Playback toggle failed:", error);
-      notify("Unable to play this file");
+      notify("Unable to control playback");
     }
   };
 
@@ -284,6 +307,11 @@ function App() {
 
   const seekTo = (value) => {
     const nextTime = Number(value);
+    if (!Number.isFinite(nextTime)) return;
+    if (current?.source === "Spotify") {
+      if (spotifyReady) spotifyControllerRef.current?.seek(nextTime);
+      return;
+    }
     setCurrentTime(nextTime);
     if (audioRef.current && current?.source === "Local") {
       audioRef.current.currentTime = nextTime;
@@ -371,7 +399,9 @@ const handleSpotifyImported = async (track) => {
   const removeTrack = async (id) => {
     if (!window.confirm("Delete this track from your library?")) return;
     if (await mutate(() => deleteTrack(id), "Track removed")) {
-      if (current?.id === id) {
+      if (selectedRef.current?.id === id) {
+        if (selectedRef.current.source === "Spotify") closeSpotifyPlayer();
+        selectedRef.current = null;
         audioRef.current?.pause();
         setCurrent(null);
         setPlaying(false);
@@ -397,15 +427,15 @@ const handleSpotifyImported = async (track) => {
 
       <audio
         ref={audioRef}
-        onLoadedMetadata={(event) =>
-          setDuration(event.currentTarget.duration || 0)
-        }
-        onTimeUpdate={(event) =>
-          setCurrentTime(event.currentTarget.currentTime || 0)
-        }
-        onEnded={handleTrackEnded}
-        onPause={() => setPlaying(false)}
-        onPlay={() => setPlaying(true)}
+        onLoadedMetadata={(event) => {
+          if (selectedRef.current?.source === "Local") setDuration(event.currentTarget.duration || 0);
+        }}
+        onTimeUpdate={(event) => {
+          if (selectedRef.current?.source === "Local") setCurrentTime(event.currentTarget.currentTime || 0);
+        }}
+        onEnded={() => { if (selectedRef.current?.source === "Local") handleTrackEnded(); }}
+        onPause={() => { if (selectedRef.current?.source === "Local") setPlaying(false); }}
+        onPlay={() => { if (selectedRef.current?.source === "Local") setPlaying(true); }}
       />
 
       <aside className="sidebar">
@@ -466,16 +496,22 @@ const handleSpotifyImported = async (track) => {
         ))}
 
         <div className="sidebar-bottom">
+         
+        {!loadingLibrary && tracks.length === 0 && (
           <div className="upgrade-card">
             <div className="upgrade-icon">
               <Sparkles size={17} />
             </div>
+
             <b>Your sound, your world.</b>
+
             <p>Only music you add belongs here.</p>
+
             <button onClick={() => setShowAdd(true)}>
               Add your music <ArrowUpRight size={14} />
             </button>
           </div>
+        )}
 
           <div className="profile">
             <div className="avatar">
@@ -888,6 +924,24 @@ const handleSpotifyImported = async (track) => {
           </footer>
         </div>
       </main>
+            {spotifyTrack && (
+        <SpotifyPlayer
+          key={playSession}
+          track={spotifyTrack}
+          onClose={closeSpotifyPlayer}
+          onReady={(controller) => {
+            if (selectedRef.current !== spotifyTrack) return;
+            spotifyControllerRef.current = controller;
+            setSpotifyReady(true);
+          }}
+          onPlaybackUpdate={(data) => {
+            if (selectedRef.current !== spotifyTrack) return;
+            setPlaying(!data.isPaused);
+            if (Number.isFinite(data.position)) setCurrentTime(data.position / 1000);
+            if (Number.isFinite(data.duration)) setDuration(data.duration / 1000);
+          }}
+        />
+      )}
 
       <div className="player-bar">
         <div className="now-playing">
@@ -951,14 +1005,10 @@ const handleSpotifyImported = async (track) => {
             </button>
             <button
               className="play-control"
-              disabled={!current || current.source !== "Local"}
+              disabled={!current || (current.source !== "Local" && !(current.source === "Spotify" && spotifyReady))}
               onClick={togglePlayback}
               title={
-                current?.source === "Local"
-                  ? playing
-                    ? "Pause"
-                    : "Play"
-                  : "In-app playback is currently for local audio"
+                playing ? "Pause" : "Play"
               }
               aria-label={playing ? "Pause" : "Play"}
             >
@@ -988,7 +1038,7 @@ const handleSpotifyImported = async (track) => {
 
           <div className="progress">
             <span>
-              {current?.source === "Local" ? formatTime(currentTime) : "0:00"}
+              {formatTime(currentTime)}
             </span>
             <input
               className="player-range progress-range"
@@ -998,14 +1048,14 @@ const handleSpotifyImported = async (track) => {
               step="0.1"
               value={Math.min(currentTime, duration || 0)}
               onChange={(event) => seekTo(event.target.value)}
-              disabled={!current || current.source !== "Local" || !duration}
+              disabled={!current || !duration || (current.source !== "Local" && !(current.source === "Spotify" && spotifyReady))}
               aria-label="Track position"
               style={{
                 "--range-progress": `${duration ? (currentTime / duration) * 100 : 0}%`,
               }}
             />
             <span>
-              {current?.source === "Local" && duration
+              {duration
                 ? formatTime(duration)
                 : formatTime(current?.duration || 0)}
             </span>
@@ -1026,6 +1076,8 @@ const handleSpotifyImported = async (track) => {
             value={volume}
             onChange={(event) => setVolume(Number(event.target.value))}
             aria-label="Volume"
+            disabled={current?.source === "Spotify"}
+            title={current?.source === "Spotify" ? "Use Spotify or system volume" : "Volume"}
             style={{ "--range-progress": `${volume * 100}%` }}
           />
         </div>
