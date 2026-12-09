@@ -76,3 +76,12 @@ export const importSpotifyTrack = async (metadata) => {
 
   return response.data;
 };
+
+
+export const importYouTubeTrack = async (videoId) => {
+  const response = await api.post("/tracks/youtube", {
+    videoId,
+  });
+
+  return response.data;
+};

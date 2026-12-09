@@ -1,4 +1,10 @@
+import {
+  extractYouTubeId,
+} from "../utils/youtube.js";
 
+import {
+  getYouTubeVideoDetails,
+} from "../services/youtubeService.js";
 import { Readable } from "stream";
 import cloudinary from "../config/cloudinary.js";
 import Track from "../models/Track.js";
@@ -309,6 +315,105 @@ export const addSpotifyTrack = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to add Spotify track",
+    });
+  }
+};
+
+export const addYouTubeTrack = async (req, res) => {
+  try {
+    const { url, videoId } = req.body || {};
+
+    const externalId = extractYouTubeId(
+      videoId || url
+    );
+
+    if (!externalId) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid YouTube URL or video ID",
+      });
+    }
+
+    // Prevent duplicate imports
+    const existingTrack = await Track.findOne({
+      user: req.userId,
+      source: "youtube",
+      externalId,
+    });
+
+    if (existingTrack) {
+      return res.status(409).json({
+        success: false,
+        message: "Song already exists in your library",
+        track: existingTrack,
+      });
+    }
+
+    // Retrieve verified metadata from YouTube
+    const videos = await getYouTubeVideoDetails(
+      externalId
+    );
+
+    if (!videos.length) {
+      return res.status(404).json({
+        success: false,
+        message:
+          "YouTube video is unavailable or cannot be embedded",
+      });
+    }
+
+    const metadata = videos[0];
+
+    // Save the track in MongoDB
+    const track = await Track.create({
+      user: req.userId,
+
+      title: metadata.title,
+      artist: metadata.artist || "Unknown Artist",
+      album: metadata.album || "",
+      genre: metadata.genre || "Other",
+
+      source: "youtube",
+      externalId: metadata.externalId,
+      externalUrl: metadata.externalUrl,
+
+      coverUrl: metadata.coverUrl,
+      duration: metadata.duration,
+
+      audioUrl: "",
+      storagePublicId: "",
+
+      isFavorite: false,
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: "YouTube song added successfully",
+      track,
+    });
+  } catch (error) {
+    console.error(
+      "YouTube import error:",
+      error.message
+    );
+
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: "Song already exists in your library",
+      });
+    }
+
+    if (error.statusCode === 429) {
+      return res.status(429).json({
+        success: false,
+        message: "YouTube API rate limit exceeded",
+      });
+    }
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to import YouTube song",
     });
   }
 };

@@ -4,10 +4,11 @@ import express from "express";
 import {
   uploadTrack,
   getMyTracks,
-  getFavoriteTracks,
   deleteTrack,
   toggleFavorite,
+  getFavoriteTracks,
   addSpotifyTrack,
+  addYouTubeTrack,
 } from "../controllers/trackController.js";
 
 import { protect } from "../middleware/authMiddleware.js";
@@ -15,27 +16,25 @@ import upload from "../middleware/uploadMiddleware.js";
 
 const router = express.Router();
 
-// Upload audio files
-router.post(
-  "/upload",
-  protect,
-  upload.single("audio"),
-  uploadTrack
-);
+// Upload local music
+router.post("/upload", protect, upload.single("audio"), uploadTrack);
 
-// Import Spotify track
+// Import Spotify music
 router.post("/spotify", protect, addSpotifyTrack);
 
-// Fetch music library
+// Import YouTube music
+router.post("/youtube", protect, addYouTubeTrack);
+
+// Retrieve tracks
 router.get("/", protect, getMyTracks);
 
-// Fetch favorite tracks
+// Retrieve favorite tracks
 router.get("/favorites", protect, getFavoriteTracks);
-
-// Delete track
-router.delete("/:id", protect, deleteTrack);
 
 // Toggle favorite
 router.patch("/:id/favorite", protect, toggleFavorite);
+
+// Delete track
+router.delete("/:id", protect, deleteTrack);
 
 export default router;
