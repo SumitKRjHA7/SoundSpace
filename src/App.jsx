@@ -3,6 +3,9 @@ import Integrations from "./components/Integrations.jsx";
 import { motion, AnimatePresence } from "framer-motion";
 import AddMusicModal from "./components/AddMusicModal.jsx";
 import SpotifyPlayer from "./components/SpotifyPlayer.jsx";
+import YouTubeSearch from "./components/YouTubeSearch.jsx";
+import YouTubePlayer from "./components/YouTubePlayer.jsx";
+import FloatingPlayer from "./components/FloatingPlayer.jsx";
 import {
   ArrowUpRight,
   AudioLines,
@@ -79,6 +82,10 @@ function App() {
   const [active, setActive] = useState("Library");
   const [current, setCurrent] = useState(null);
   const [spotifyTrack, setSpotifyTrack] = useState(null);
+  const [youtubeTrack, setYoutubeTrack] = useState(null);
+  const youtubeControllerRef = useRef(null);
+  const [youtubeReady, setYoutubeReady] = useState(false);
+  const sessionRef = useRef(0);
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -88,6 +95,7 @@ function App() {
   const [query, setQuery] = useState("");
   const [source, setSource] = useState("All sources");
   const [showAdd, setShowAdd] = useState(false);
+  const [showYouTubeSearch, setShowYouTubeSearch] = useState(false);
   const [showPlaylist, setShowPlaylist] = useState(false);
   const [toast, setToast] = useState("");
   const [form, setForm] = useState({
@@ -158,6 +166,7 @@ function App() {
     if (audioRef.current) audioRef.current.volume = volume;
   }, [volume]);
 
+
   const notify = (message) => {
     setToast(message);
     window.setTimeout(() => setToast(""), 2500);
@@ -198,21 +207,30 @@ function App() {
 
   const playTrack = async (track) => {
     if (!track) return;
+    sessionRef.current += 1;
+    setPlaySession(sessionRef.current);
     selectedRef.current = track;
     audioRef.current?.pause();
     spotifyControllerRef.current?.pause();
     spotifyControllerRef.current = null;
     setSpotifyReady(false);
+    youtubeControllerRef.current?.pause();
+    youtubeControllerRef.current = null;
+    setYoutubeReady(false);
+    setYoutubeTrack(null);
     setCurrent(track);
     setCurrentTime(0);
     setDuration(0);
     setPlaying(false);
     if (track.source === "Spotify") {
-      setPlaySession(n => n + 1);
       setSpotifyTrack(track);
       return;
     }
     setSpotifyTrack(null);
+    if (track.source === "YouTube") {
+      setYoutubeTrack(track);
+      return;
+    }
     if (track.source === "Local" && track.audioUrl && audioRef.current) {
       try {
         audioRef.current.src = track.audioUrl;
@@ -243,11 +261,33 @@ function App() {
     }
   };
 
+  const closeYouTubePlayer = () => {
+    youtubeControllerRef.current?.pause();
+    youtubeControllerRef.current = null;
+    setYoutubeReady(false);
+    setYoutubeTrack(null);
+    if (selectedRef.current?.source === "YouTube") {
+      selectedRef.current = null;
+      setCurrent(null);
+      setPlaying(false);
+      setCurrentTime(0);
+      setDuration(0);
+    }
+  };
+
   const togglePlayback = async () => {
     if (!current) return;
     try {
       if (current.source === "Spotify") {
         if (spotifyReady) spotifyControllerRef.current?.togglePlay();
+        return;
+      }
+      if (current.source === "YouTube") {
+        const controller = youtubeControllerRef.current;
+        if (youtubeReady && controller) {
+          if (playing) controller.pause();
+          else controller.play();
+        }
         return;
       }
       if (current.source !== "Local" || !audioRef.current) return;
@@ -295,7 +335,12 @@ function App() {
   };
 
   const handleTrackEnded = () => {
-    if (repeat === "one" && audioRef.current) {
+    if (repeat === "one" && selectedRef.current?.source === "YouTube") {
+      youtubeControllerRef.current?.seek(0);
+      youtubeControllerRef.current?.play();
+      return;
+    }
+    if (repeat === "one" && selectedRef.current?.source === "Local" && audioRef.current) {
       audioRef.current.currentTime = 0;
       audioRef.current
         .play()
@@ -310,6 +355,13 @@ function App() {
     if (!Number.isFinite(nextTime)) return;
     if (current?.source === "Spotify") {
       if (spotifyReady) spotifyControllerRef.current?.seek(nextTime);
+      return;
+    }
+    if (current?.source === "YouTube") {
+      if (youtubeReady) {
+        youtubeControllerRef.current?.seek(nextTime);
+        setCurrentTime(nextTime);
+      }
       return;
     }
     setCurrentTime(nextTime);
@@ -401,6 +453,7 @@ const handleSpotifyImported = async (track) => {
     if (await mutate(() => deleteTrack(id), "Track removed")) {
       if (selectedRef.current?.id === id) {
         if (selectedRef.current.source === "Spotify") closeSpotifyPlayer();
+        if (selectedRef.current?.source === "YouTube") closeYouTubePlayer();
         selectedRef.current = null;
         audioRef.current?.pause();
         setCurrent(null);
@@ -549,13 +602,24 @@ const handleSpotifyImported = async (track) => {
               <Bell size={18} />
             </button>
 
-            <button className="add-button" onClick={() => setShowAdd(true)}>
-              <Plus size={17} /> Add music
-            </button>
+           <button
+                className="add-button"
+                onClick={() => setShowYouTubeSearch(true)}
+              >
+                <Search size={17} /> Search Music
+              </button>
+
+              <button
+                className="add-button"
+                onClick={() => setShowAdd(true)}
+              >
+                <Plus size={17} /> Add music
+              </button>
           </div>
         </header>
 
         <div className="content">
+
           {active === "Integrations" ? (
             <Integrations />
           ) : (
@@ -924,18 +988,70 @@ const handleSpotifyImported = async (track) => {
           </footer>
         </div>
       </main>
+
+{youtubeTrack && (
+  <FloatingPlayer
+    track={youtubeTrack}
+    onClose={closeYouTubePlayer}
+  >
+    <YouTubePlayer
+      key={playSession}
+      track={youtubeTrack}
+      volume={volume}
+
+      onReady={(controller) => {
+        if (
+          sessionRef.current !== playSession ||
+          selectedRef.current !== youtubeTrack
+        ) return;
+
+        youtubeControllerRef.current = controller;
+        setYoutubeReady(Boolean(controller));
+
+        if (controller) controller.play();
+      }}
+
+      onPlaybackUpdate={(data) => {
+        if (
+          sessionRef.current !== playSession ||
+          selectedRef.current !== youtubeTrack
+        ) return;
+
+        setPlaying(data.playing);
+
+        if (Number.isFinite(data.currentTime)) {
+          setCurrentTime(data.currentTime);
+        }
+
+        if (Number.isFinite(data.duration)) {
+          setDuration(data.duration);
+        }
+      }}
+
+      onEnded={() => {
+        if (
+          sessionRef.current !== playSession ||
+          selectedRef.current !== youtubeTrack
+        ) return;
+
+        handleTrackEnded();
+      }}
+    />
+  </FloatingPlayer>
+)}
+
             {spotifyTrack && (
         <SpotifyPlayer
           key={playSession}
           track={spotifyTrack}
           onClose={closeSpotifyPlayer}
           onReady={(controller) => {
-            if (selectedRef.current !== spotifyTrack) return;
+            if (sessionRef.current !== playSession || selectedRef.current !== spotifyTrack) return;
             spotifyControllerRef.current = controller;
-            setSpotifyReady(true);
+            setSpotifyReady(Boolean(controller));
           }}
           onPlaybackUpdate={(data) => {
-            if (selectedRef.current !== spotifyTrack) return;
+            if (sessionRef.current !== playSession || selectedRef.current !== spotifyTrack) return;
             setPlaying(!data.isPaused);
             if (Number.isFinite(data.position)) setCurrentTime(data.position / 1000);
             if (Number.isFinite(data.duration)) setDuration(data.duration / 1000);
@@ -989,12 +1105,10 @@ const handleSpotifyImported = async (track) => {
             <button
               onClick={() => {
                 if (
-                  current?.source === "Local" &&
-                  audioRef.current &&
+                  (current?.source === "Local" || (current?.source === "YouTube" && youtubeReady)) &&
                   currentTime > 3
                 ) {
-                  audioRef.current.currentTime = 0;
-                  setCurrentTime(0);
+                  seekTo(0);
                 } else playAdjacent(-1);
               }}
               disabled={!tracks.length}
@@ -1005,7 +1119,7 @@ const handleSpotifyImported = async (track) => {
             </button>
             <button
               className="play-control"
-              disabled={!current || (current.source !== "Local" && !(current.source === "Spotify" && spotifyReady))}
+              disabled={!current || (current.source !== "Local" && !(current.source === "Spotify" && spotifyReady) && !(current.source === "YouTube" && youtubeReady))}
               onClick={togglePlayback}
               title={
                 playing ? "Pause" : "Play"
@@ -1048,7 +1162,7 @@ const handleSpotifyImported = async (track) => {
               step="0.1"
               value={Math.min(currentTime, duration || 0)}
               onChange={(event) => seekTo(event.target.value)}
-              disabled={!current || !duration || (current.source !== "Local" && !(current.source === "Spotify" && spotifyReady))}
+              disabled={!current || !duration || (current.source !== "Local" && !(current.source === "Spotify" && spotifyReady) && !(current.source === "YouTube" && youtubeReady))}
               aria-label="Track position"
               style={{
                 "--range-progress": `${duration ? (currentTime / duration) * 100 : 0}%`,
@@ -1192,6 +1306,15 @@ const handleSpotifyImported = async (track) => {
           </div>
         </div>
       )}
+      {showYouTubeSearch && (
+        <YouTubeSearch
+          onClose={() => setShowYouTubeSearch(false)}
+          existingTracks={tracks}
+          onImported={async () => {
+            await refresh();
+          }}
+        />
+        )}
       <AnimatePresence>
         {toast && (
           <motion.div

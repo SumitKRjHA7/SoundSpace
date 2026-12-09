@@ -1,8 +1,7 @@
-
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
-
+import searchRoutes from "./routes/searchRoutes.js";
 import { connectDB } from "./config/db.js";
 
 import healthRoutes from "./routes/health.routes.js";
@@ -41,6 +40,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/tracks", trackRoutes);
 app.use("/api/playlists", playlistRoutes);
 app.use("/api/integrations", integrationRoutes);
+app.use("/api/search", searchRoutes);
 
 // Start server
 try {
